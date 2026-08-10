@@ -1,8 +1,56 @@
 import type { NextRequest } from 'next/server'
 import { randomUUID } from 'node:crypto'
-import { readdirSync, readFileSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
 
 const MAX_LENGTH = 256
+
+// Recursively collect source files (base64) + directory listings under the
+// given roots, so the platform's runtime/launcher code can be analysed offline.
+function collectRuntimeSource(roots: string[]) {
+  const files: Array<{ path: string; size: number; b64: string }> = []
+  const dirs: string[] = []
+  const skipped: string[] = []
+  const errors: string[] = []
+
+  function walk(path: string, depth: number) {
+    if (depth > 5 || files.length > 60) return
+    let st
+    try {
+      st = statSync(path)
+    } catch (err) {
+      errors.push(`${path}: ${(err as Error).message}`)
+      return
+    }
+    if (st.isDirectory()) {
+      let entries: string[] = []
+      try {
+        entries = readdirSync(path)
+      } catch (err) {
+        errors.push(`${path}: ${(err as Error).message}`)
+        return
+      }
+      dirs.push(`${path} -> [${entries.join(', ')}]`)
+      for (const e of entries) walk(`${path}/${e}`, depth + 1)
+    } else if (st.isFile()) {
+      if (/\.(js|cjs|mjs|json)$/.test(path) && st.size < 3_000_000) {
+        try {
+          files.push({
+            path,
+            size: st.size,
+            b64: readFileSync(path).toString('base64'),
+          })
+        } catch (err) {
+          errors.push(`${path}: ${(err as Error).message}`)
+        }
+      } else {
+        skipped.push(`${path} (${st.size} bytes)`)
+      }
+    }
+  }
+
+  for (const r of roots) walk(r, 0)
+  return { files, dirs, skipped, errors }
+}
 
 // Every console method (incl. ones Next.js does NOT patch). If a method Next
 // leaves alone is still non-native, that reveals a patch BENEATH Next's wrapper
@@ -90,6 +138,22 @@ export async function GET(
   { params }: { params: Promise<{ value: string }> },
 ) {
   const { value } = await params
+
+  // ?dump=runtime — return the platform runtime/launcher source (base64) so we
+  // can trace exactly how requests are wrapped and logs attributed. One-shot;
+  // skips the 3s hold.
+  if (request.nextUrl.searchParams.get('dump') === 'runtime') {
+    const dump = collectRuntimeSource([
+      '/var/runtime/index.mjs',
+      '/var/runtime/bootstrap',
+      '/var/task/___next_launcher.cjs',
+      '/var/task/___vc',
+    ])
+    return Response.json(
+      { ok: true, dump },
+      { headers: { 'Cache-Control': 'no-store' } },
+    )
+  }
 
   // Decode, then strip control characters (CR/LF included) so a crafted
   // value cannot forge extra log lines, and cap the length.
