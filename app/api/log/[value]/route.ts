@@ -1,8 +1,48 @@
 import type { NextRequest } from 'next/server'
 import { randomUUID } from 'node:crypto'
-import { readdirSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 
 const MAX_LENGTH = 256
+
+// Every console method (incl. ones Next.js does NOT patch). If a method Next
+// leaves alone is still non-native, that reveals a patch BENEATH Next's wrapper
+// (i.e. the platform patched console before Next re-wrapped it).
+const CONSOLE_METHODS = [
+  'log', 'info', 'warn', 'error', 'debug', 'trace', 'dir', 'dirxml', 'table',
+  'group', 'groupCollapsed', 'groupEnd', 'assert', 'count', 'countReset',
+  'time', 'timeEnd', 'timeLog', 'timeStamp', 'clear', 'profile', 'profileEnd',
+]
+
+function consoleFingerprint(): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const m of CONSOLE_METHODS) {
+    const fn = (console as unknown as Record<string, unknown>)[m]
+    out[m] =
+      typeof fn !== 'function'
+        ? 'absent'
+        : fn.toString().includes('[native code]')
+          ? 'native'
+          : 'patched'
+  }
+  return out
+}
+
+// Grep a file on the function filesystem for keywords (returns trimmed hits).
+function grepFile(path: string, keywords: string[], maxHits = 15) {
+  try {
+    const text = readFileSync(path, 'utf8')
+    const lines = text.split('\n')
+    const hits: Array<{ line: number; text: string }> = []
+    for (let i = 0; i < lines.length && hits.length < maxHits; i++) {
+      if (keywords.some((k) => lines[i].includes(k))) {
+        hits.push({ line: i + 1, text: lines[i].trim().slice(0, 180) })
+      }
+    }
+    return { bytes: text.length, hits }
+  } catch (err) {
+    return { error: (err as Error).message }
+  }
+}
 
 // Module-level state: survives across requests handled by the SAME instance.
 // A fresh instance gets a new INSTANCE_ID; reuse of the same INSTANCE_ID across
@@ -112,6 +152,22 @@ export async function GET(
           envKeys: runtimeEnvKeys(),
           lambdaExtensions: safeReaddir('/opt/extensions'),
           varRuntime: safeReaddir('/var/runtime'),
+          // --- deeper reverse-engineering probes ---
+          consoleFingerprint: consoleFingerprint(),
+          ipcPath: process.env.VERCEL_IPC_PATH ?? null,
+          varTask: safeReaddir('/var/task'),
+          runtimeGrep: grepFile('/var/runtime/index.mjs', [
+            'x-vercel-id',
+            'vercel-id',
+            'AsyncLocalStorage',
+            'stdout',
+            'console',
+            'requestId',
+            'ipc',
+            'IPC',
+            'telemetry',
+            'structured',
+          ]),
         },
       },
       { headers: { 'Cache-Control': 'no-store' } },
