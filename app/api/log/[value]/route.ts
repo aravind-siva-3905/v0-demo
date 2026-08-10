@@ -25,6 +25,9 @@ export async function GET(
     `[v0] /api/log received value=${JSON.stringify(safeValue)} length=${decoded.length} at=${new Date().toISOString()}`,
   )
 
+  // Hold the request for 3 seconds so load tests keep the connection open.
+  await new Promise((resolve) => setTimeout(resolve, 3000))
+
   return Response.json(
     {
       ok: true,
