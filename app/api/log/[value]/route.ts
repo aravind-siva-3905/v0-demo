@@ -1,5 +1,6 @@
 import type { NextRequest } from 'next/server'
 import { randomUUID } from 'node:crypto'
+import { readdirSync } from 'node:fs'
 
 const MAX_LENGTH = 256
 
@@ -13,16 +14,39 @@ const BOOTED_AT = new Date().toISOString()
 let totalRequests = 0
 let inFlight = 0
 
+// Snapshot the write path ONCE at module load, before any per-request work,
+// so we can see whether the platform/runtime wrapped process.stdout.write.
+const STDOUT_WRITE_SRC = process.stdout.write.toString()
+const STDERR_WRITE_SRC = process.stderr.write.toString()
+
+function safeReaddir(dir: string): string[] | string {
+  try {
+    return readdirSync(dir)
+  } catch (err) {
+    return `ENOENT/denied: ${(err as Error).message}`
+  }
+}
+
+// Names only (never values) of runtime-identifying env vars — helps fingerprint
+// the underlying platform (AWS Lambda vs. other) without leaking secrets.
+function runtimeEnvKeys(): string[] {
+  return Object.keys(process.env)
+    .filter((k) => /^(AWS_|LAMBDA_|VERCEL_?|_HANDLER|X_GOOGLE|NOW_)/.test(k))
+    .sort()
+}
+
 /**
  * GET /api/log/<random-string>
  *
- * Logs the value, then holds the request 3s (for load testing), and returns
- * runtime introspection so we can confirm from the live platform:
- *   - whether console.log has been patched by Next.js
- *   - how many requests share one instance / run concurrently
+ * Logs the value, holds the request 3s (for load testing), and returns runtime
+ * introspection to reverse-engineer how the platform attributes logs:
+ *   - is console.log / process.stdout.write patched?
+ *   - what is the per-request x-vercel-id (the likely correlation key)?
+ *   - is there an AWS Lambda logs/telemetry extension on disk?
+ *   - how many requests share one instance / run concurrently?
  */
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: { params: Promise<{ value: string }> },
 ) {
   const { value } = await params
@@ -38,15 +62,22 @@ export async function GET(
   const requestSeq = ++totalRequests
   const concurrentAtEntry = ++inFlight
 
-  // Introspect the runtime. If Next.js has swapped console.log, its source
-  // will be the JS wrapper body rather than the native "[native code]" stub.
   const consoleLogSource = console.log.toString()
   const consolePatched = !consoleLogSource.includes('[native code]')
+  const stdoutPatched = !STDOUT_WRITE_SRC.includes('[native code]')
+  const stderrPatched = !STDERR_WRITE_SRC.includes('[native code]')
+
+  // The per-request id the platform assigns (also returned as a response header).
+  const vercelId = request.headers.get('x-vercel-id')
+  const vercelHeaders: string[] = []
+  request.headers.forEach((_v, k) => {
+    if (k.startsWith('x-vercel')) vercelHeaders.push(k)
+  })
 
   console.log(
-    `[v0] /api/log received value=${JSON.stringify(safeValue)} length=${decoded.length} ` +
-      `instance=${INSTANCE_ID} seq=${requestSeq} inFlight=${concurrentAtEntry} ` +
-      `consolePatched=${consolePatched} at=${new Date().toISOString()}`,
+    `[v0] /api/log value=${JSON.stringify(safeValue)} instance=${INSTANCE_ID} ` +
+      `seq=${requestSeq} inFlight=${concurrentAtEntry} vercelId=${vercelId} ` +
+      `consolePatched=${consolePatched} stdoutPatched=${stdoutPatched} at=${new Date().toISOString()}`,
   )
 
   try {
@@ -60,13 +91,27 @@ export async function GET(
         truncated: decoded.length > MAX_LENGTH,
         receivedAt: new Date().toISOString(),
         runtime: {
-          pid: process.pid,
           instanceId: INSTANCE_ID,
           bootedAt: BOOTED_AT,
+          pid: process.pid,
           requestSeq,
           concurrentAtEntry,
+          // --- write-path / console instrumentation ---
           consolePatched,
-          consoleLogSource: consoleLogSource.slice(0, 300),
+          consoleLogSource: consoleLogSource.slice(0, 200),
+          stdoutPatched,
+          stdoutWriteSource: STDOUT_WRITE_SRC.slice(0, 200),
+          stderrPatched,
+          // --- correlation key ---
+          vercelId,
+          vercelHeaders,
+          // --- platform fingerprint ---
+          execEnv: process.env.AWS_EXECUTION_ENV ?? null,
+          region: process.env.VERCEL_REGION ?? process.env.AWS_REGION ?? null,
+          runtimeApi: process.env.AWS_LAMBDA_RUNTIME_API ?? null,
+          envKeys: runtimeEnvKeys(),
+          lambdaExtensions: safeReaddir('/opt/extensions'),
+          varRuntime: safeReaddir('/var/runtime'),
         },
       },
       { headers: { 'Cache-Control': 'no-store' } },
