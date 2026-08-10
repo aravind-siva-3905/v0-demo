@@ -1,0 +1,139 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import 'shadcn/tailwind.css';
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-anton), 'Impact', sans-serif;
+  --font-mono: ui-monospace, monospace;
+
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+:root {
+  color-scheme: dark;
+
+  /* Auditorium dark */
+  --background: oklch(0.13 0.021 274);
+  --foreground: oklch(0.965 0.012 88);
+
+  --card: oklch(0.185 0.024 275);
+  --card-foreground: oklch(0.965 0.012 88);
+  --popover: oklch(0.185 0.024 275);
+  --popover-foreground: oklch(0.965 0.012 88);
+
+  /* Marquee amber */
+  --primary: oklch(0.83 0.163 79);
+  --primary-foreground: oklch(0.17 0.03 60);
+
+  --secondary: oklch(0.24 0.026 275);
+  --secondary-foreground: oklch(0.965 0.012 88);
+
+  --muted: oklch(0.23 0.024 275);
+  --muted-foreground: oklch(0.68 0.02 275);
+
+  /* Ticket-stub crimson */
+  --accent: oklch(0.6 0.2 24);
+  --accent-foreground: oklch(0.98 0.01 60);
+
+  --destructive: oklch(0.6 0.2 24);
+  --border: oklch(0.965 0.012 88 / 12%);
+  --input: oklch(0.965 0.012 88 / 16%);
+  --ring: oklch(0.83 0.163 79);
+
+  --radius: 0.5rem;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  ::selection {
+    background: var(--primary);
+    color: var(--primary-foreground);
+  }
+}
+
+@layer utilities {
+  .marquee-text {
+    text-shadow:
+      0 0 24px oklch(0.83 0.163 79 / 45%),
+      0 0 80px oklch(0.83 0.163 79 / 20%);
+  }
+
+  .film-grain::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.045;
+    mix-blend-mode: overlay;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='200' height='200' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  .sprocket-edge {
+    background-image: repeating-linear-gradient(
+      to bottom,
+      transparent 0 10px,
+      oklch(0.965 0.012 88 / 14%) 10px 22px
+    );
+  }
+}
+
+@keyframes beam-flicker {
+  0%,
+  100% {
+    opacity: 0.5;
+  }
+  45% {
+    opacity: 0.62;
+  }
+  70% {
+    opacity: 0.44;
+  }
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.animate-rise {
+  animation: rise-in 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
